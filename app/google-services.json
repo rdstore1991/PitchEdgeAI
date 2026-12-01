@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "571366764353",
+    "project_id": "gen-lang-client-0982782592",
+    "storage_bucket": "gen-lang-client-0982782592.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:571366764353:android:7534e4ae85eb589e1ffbc0",
+        "android_client_info": {
+          "package_name": "com.aistudio.pitchedge.ilt20v"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC4oNH_CuaPMw9nQPpSbZyTefY1VKPey7g"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,0 +1,631 @@
+openapi: 3.1.0
+info:
+  title: PitchEdge AI & User Service API
+  version: 1.0.0
+  description: |
+    Unified REST API for **PitchEdge AI** — combining:
+    - **User Service**: Profile management, favorite cricket teams, cursor pagination, and idempotent user creation.
+    - **Cricket Live Scores**: Live matches and scorecards powered by CricAPI (`api.cricapi.com`).
+    - **Vig-Free Odds**: Live decimal odds and vig-stripped true probabilities powered by The Odds API v4 (`api.the-odds-api.com`).
+    - **AI Edge Analysis**: Gemini Function Calling orchestrator with raw snapshot fallback.
+
+servers:
+  - url: http://localhost:3000
+    description: Local Express Server
+
+tags:
+  - name: Users
+    description: User profile and lifecycle management
+  - name: Cricket
+    description: Live cricket matches and scorecards (CricAPI)
+  - name: Odds
+    description: Live decimal odds and vig-free probabilities (The Odds API v4)
+  - name: Analysis
+    description: PitchEdge AI match edge analysis
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/v1/users:
+    get:
+      summary: List users
+      operationId: listUsers
+      tags: [Users]
+      parameters:
+        - name: limit
+          in: query
+          description: Maximum number of users to return per page.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+        - name: cursor
+          in: query
+          description: Opaque pagination cursor (`nextCursor` from previous response).
+          schema:
+            type: string
+        - name: status
+          in: query
+          description: Filter users by account status.
+          schema:
+            type: string
+            enum: [active, pending, suspended]
+      responses:
+        "200":
+          description: Paginated list of users
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, pagination]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/User"
+                  pagination:
+                    $ref: "#/components/schemas/CursorPagination"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    post:
+      summary: Create a user
+      operationId: createUser
+      tags: [Users]
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          description: Unique key to safely retry user creation requests.
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateUserRequest"
+            example:
+              email: "virat@pitchedge.ai"
+              displayName: "Virat Kohli"
+              favoriteTeams: ["India", "Royal Challengers Bengaluru"]
+              role: "member"
+      responses:
+        "201":
+          description: User created
+          headers:
+            Location:
+              description: URI of the created user resource
+              schema:
+                type: string
+                format: uri
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/users/me:
+    get:
+      summary: Get current user profile
+      operationId: getCurrentUser
+      tags: [Users]
+      parameters:
+        - name: x-user-id
+          in: header
+          description: Optional user ID override for local testing.
+          schema:
+            type: string
+            example: "usr_01J9X7K2M4N6P8Q0R2S4T6V8W0"
+      responses:
+        "200":
+          description: Current user profile
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/users/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: "^usr_[a-zA-Z0-9]+$"
+          example: "usr_01J9X7K2M4N6P8Q0R2S4T6V8W0"
+    get:
+      summary: Get user by ID
+      operationId: getUser
+      tags: [Users]
+      responses:
+        "200":
+          description: User found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    patch:
+      summary: Partially update user
+      operationId: updateUser
+      tags: [Users]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateUserRequest"
+      responses:
+        "200":
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/User"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+    delete:
+      summary: Deactivate user
+      operationId: deleteUser
+      tags: [Users]
+      responses:
+        "204":
+          description: User deactivated
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/matches:
+    get:
+      summary: List live and upcoming cricket matches
+      operationId: listCricketMatches
+      tags: [Cricket]
+      security: []
+      parameters:
+        - name: team
+          in: query
+          description: Optional case-insensitive team or match name filter.
+          schema:
+            type: string
+            example: "India"
+      responses:
+        "200":
+          description: Filtered list of cricket matches from CricAPI
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, matches]
+                properties:
+                  count:
+                    type: integer
+                  matches:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CricketMatchSummary"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /api/v1/matches/{matchId}/scorecard:
+    get:
+      summary: Get live cricket match scorecard
+      operationId: getCricketMatchScorecard
+      tags: [Cricket]
+      security: []
+      parameters:
+        - name: matchId
+          in: path
+          required: true
+          description: CricAPI match ID.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Detailed match scorecard
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CricketMatchScorecard"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /api/v1/odds/sports:
+    get:
+      summary: List active cricket sport keys
+      operationId: listCricketSportKeys
+      tags: [Odds]
+      security: []
+      responses:
+        "200":
+          description: Active cricket sport keys from The Odds API v4
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sports]
+                properties:
+                  sports:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ActiveSportKey"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /api/v1/odds:
+    get:
+      summary: Get live decimal odds & vig-free probabilities
+      operationId: getLiveCricketOdds
+      tags: [Odds]
+      security: []
+      parameters:
+        - name: sportKey
+          in: query
+          description: The Odds API sport key (defaults to first active cricket sport).
+          schema:
+            type: string
+            example: "cricket_ipl"
+        - name: team
+          in: query
+          description: Optional team name filter.
+          schema:
+            type: string
+        - name: refresh
+          in: query
+          description: Bypass cache and fetch fresh odds.
+          schema:
+            type: boolean
+            default: false
+      responses:
+        "200":
+          description: Vig-stripped odds analysis
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OddsAnalysisResponse"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /api/v1/analyze:
+    post:
+      summary: Run PitchEdge AI match analysis
+      operationId: analyzeMatch
+      tags: [Analysis]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AnalyzeRequest"
+            example:
+              query: "India vs Australia"
+      responses:
+        "200":
+          description: AI edge analysis or raw data snapshot if GEMINI_API_KEY is unset
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [app, query]
+                properties:
+                  app:
+                    type: string
+                    example: "PitchEdge"
+                  query:
+                    type: string
+                  analysis:
+                    type: string
+                  note:
+                    type: string
+                  matches:
+                    type: object
+                  odds:
+                    $ref: "#/components/schemas/OddsAnalysisResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    User:
+      type: object
+      required: [id, email, displayName, avatarUrl, favoriteTeams, role, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          example: "usr_01J9X7K2M4N6P8Q0R2S4T6V8W0"
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        avatarUrl:
+          type: [string, "null"]
+          format: uri
+        favoriteTeams:
+          type: array
+          items:
+            type: string
+        role:
+          type: string
+          enum: [member, admin]
+        status:
+          type: string
+          enum: [active, pending, suspended]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateUserRequest:
+      type: object
+      required: [email, displayName]
+      properties:
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        favoriteTeams:
+          type: array
+          items:
+            type: string
+        role:
+          type: string
+          enum: [member, admin]
+          default: member
+
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+        avatarUrl:
+          type: [string, "null"]
+          format: uri
+        favoriteTeams:
+          type: array
+          items:
+            type: string
+        status:
+          type: string
+          enum: [active, pending, suspended]
+
+    CursorPagination:
+      type: object
+      required: [hasMore, nextCursor]
+      properties:
+        hasMore:
+          type: boolean
+        nextCursor:
+          type: [string, "null"]
+
+    CricketInningScore:
+      type: object
+      required: [r, w, o, inning]
+      properties:
+        r:
+          type: integer
+          description: Runs scored
+        w:
+          type: integer
+          description: Wickets lost
+        o:
+          type: number
+          description: Overs bowled
+        inning:
+          type: string
+
+    CricketMatchSummary:
+      type: object
+      required: [id, name, matchType, status, venue, dateTimeGMT, teams, score, matchStarted, matchEnded]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        matchType:
+          type: string
+        status:
+          type: string
+        venue:
+          type: string
+        dateTimeGMT:
+          type: string
+        teams:
+          type: array
+          items:
+            type: string
+        score:
+          type: array
+          items:
+            $ref: "#/components/schemas/CricketInningScore"
+        matchStarted:
+          type: boolean
+        matchEnded:
+          type: boolean
+
+    CricketMatchScorecard:
+      type: object
+      required: [id, name, matchType, status, venue, dateTimeGMT, teams, tossWinner, tossChoice, matchWinner, score]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        matchType:
+          type: string
+        status:
+          type: string
+        venue:
+          type: string
+        dateTimeGMT:
+          type: string
+        teams:
+          type: array
+          items:
+            type: string
+        tossWinner:
+          type: string
+        tossChoice:
+          type: string
+        matchWinner:
+          type: [string, "null"]
+        score:
+          type: array
+          items:
+            $ref: "#/components/schemas/CricketInningScore"
+
+    ActiveSportKey:
+      type: object
+      required: [key, group, title, description, active]
+      properties:
+        key:
+          type: string
+        group:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        active:
+          type: boolean
+
+    MarketOutcomeProbability:
+      type: object
+      properties:
+        selection:
+          type: string
+        bestBackOdds:
+          type: number
+        bestBookmaker:
+          type: string
+        rawImpliedPercent:
+          type: number
+        trueVigFreeMarketPercent:
+          type: number
+
+    OddsEventAnalysis:
+      type: object
+      properties:
+        eventId:
+          type: string
+        sportKey:
+          type: string
+        sportTitle:
+          type: string
+        commenceTime:
+          type: string
+          format: date-time
+        homeTeam:
+          type: string
+        awayTeam:
+          type: string
+        marketOverroundPercent:
+          type: number
+        marketProbabilities:
+          type: array
+          items:
+            $ref: "#/components/schemas/MarketOutcomeProbability"
+        bookmakerCount:
+          type: integer
+
+    OddsAnalysisResponse:
+      type: object
+      required: [sportKey, eventsFound, events]
+      properties:
+        sportKey:
+          type: [string, "null"]
+        eventsFound:
+          type: integer
+        events:
+          type: array
+          items:
+            $ref: "#/components/schemas/OddsEventAnalysis"
+
+    AnalyzeRequest:
+      type: object
+      required: [query]
+      properties:
+        query:
+          type: string
+          minLength: 1
+
+    ProblemDetails:
+      type: object
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field:
+                type: string
+              message:
+                type: string
+
+  responses:
+    NotFound:
+      description: Resource not found
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Resource conflict (e.g. duplicate email)
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    ValidationError:
+      description: Request validation failed
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
+    BadGateway:
+      description: Upstream third-party API error
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/ProblemDetails"
