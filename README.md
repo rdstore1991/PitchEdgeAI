@@ -16,3 +16,4 @@ View your app in AI Studio: <https://ai.studio/apps/b512ceea-83ab-4aea-a99b-5919
 6. Run the app on an emulator or physical device
 7. If you have already published your app in AI Studio, please [request upload key reset](https://support.google.com/googleplay/android-developer/answer/9842756#zippy=%2Crequest-an-upload-key-reset) in Google Play Console.
 # PitchEdgeAI
+# PitchEdgeAI
