@@ -23,6 +23,8 @@ if (!process.env.CRIC_API_KEY && !process.env.ODDS_API_KEY) {
 }
 
 const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
 
@@ -218,8 +220,31 @@ app.use(
   }
 );
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`PitchEdge Sports Backend running on http://localhost:${PORT}`);
-  console.log(`Interactive API Docs available at http://localhost:${PORT}/docs`);
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
+
+const server = app.listen(PORT, HOST, () => {
+  console.log(`PitchEdge Sports Backend running on http://${HOST}:${PORT}`);
+  console.log(`Interactive API Docs available at http://${HOST}:${PORT}/docs`);
 });
+
+function shutdown(signal: string): void {
+  console.log(`Received ${signal}. Closing HTTP server gracefully...`);
+  server.close((err) => {
+    if (err) {
+      console.error('Error during server shutdown:', err);
+      process.exit(1);
+    }
+    console.log('HTTP server closed.');
+    process.exit(0);
+  });
+
+  // Force exit if connections do not drain within 10 seconds.
+  setTimeout(() => {
+    console.error('Graceful shutdown timed out; forcing exit.');
+    process.exit(1);
+  }, 10_000).unref();
+}
+
+process.on('SIGTERM', () => shutdown('SIGTERM'));
+process.on('SIGINT', () => shutdown('SIGINT'));
